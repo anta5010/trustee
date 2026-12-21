@@ -6,7 +6,7 @@
 
 use super::*;
 use anyhow::Result;
-use base64::Engine;
+use base64::engine::general_purpose;
 use config::Config;
 use core::result::Result::Ok;
 use ear::Ear;
@@ -85,8 +85,12 @@ pub async fn verify(config: Config, token: &[u8], expected_report_data: &Vec<u8>
     .context("decrypting EAR with the decoding key")?;
 
     if let Some(ref ear_nonce) = plain_ear.nonce {
-        let nonce_byte = base64::engine::general_purpose::URL_SAFE
+        // draft-ietf-rats-ear-04 requires standard Base64 when the nonce is serialized as JWT/JSON.
+        // The legacy URL-safe decoders below are compatibility-only: they allow older inputs to parse.
+        let nonce_byte = general_purpose::STANDARD
             .decode(ear_nonce.to_string())
+            .or_else(|_| general_purpose::URL_SAFE_NO_PAD.decode(ear_nonce.to_string()))
+            .or_else(|_| general_purpose::URL_SAFE.decode(ear_nonce.to_string()))
             .context("base64-decoding nonce from EAR")?;
 
         if *expected_report_data != nonce_byte {

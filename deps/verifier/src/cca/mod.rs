@@ -7,8 +7,7 @@
 use super::*;
 use anyhow::anyhow;
 use async_trait::async_trait;
-use base64::Engine;
-use base64::prelude::BASE64_STANDARD;
+use base64::{engine::general_purpose, Engine};
 use core::result::Result::Ok;
 use ear::{Ear, RawValue};
 use serde::{Deserialize, Serialize};
@@ -103,15 +102,25 @@ impl Verifier for CCA {
 
         let realm_mod = match ear.submods.get("CCA_REALM") {
             Some(value) => value,
-            None => bail!("no entry found for CCA_REALM"),
+            None => {
+                let ear_str = serde_json::to_string_pretty(&ear)
+                    .context("Failed to serialize EAR")?;
+                debug!("EAR: {ear_str}");
+                bail!("no entry found for CCA_REALM")
+            },
         };
-        let realm_claims = &realm_mod.annotated_evidence;
+        let realm_claims = &realm_mod.attester_claims;
 
         let platform_mod = match ear.submods.get("CCA_SSD_PLATFORM") {
             Some(value) => value,
-            None => bail!("no entry found for CCA_SSD_PLATFORM"),
+            None => {
+                let ear_str = serde_json::to_string_pretty(&ear)
+                    .context("Failed to serialize EAR")?;
+                debug!("EAR: {ear_str}");
+                bail!("no entry found for CCA_SSD_PLATFORM")
+            },
         };
-        let platform_claims = &platform_mod.annotated_evidence;
+        let platform_claims = &platform_mod.attester_claims;
 
         let tcb = assemble_cca_evidence(realm_claims, platform_claims)?;
 
@@ -121,7 +130,7 @@ impl Verifier for CCA {
             let expected_init_data_hash =
                 regularize_data(expected_init_data_hash, 64, "PERSONALIZATION_VALUE", "CCA");
             if expected_init_data_hash
-                != base64::engine::general_purpose::STANDARD
+                != general_purpose::STANDARD
                     .decode(&tcb.realm.cca_realm_personalization_value)
                     .context("Failed to decode base64")?
             {
@@ -228,7 +237,14 @@ fn assemble_cca_evidence(
 }
 
 fn b642hex(b64: &String) -> Result<String> {
-    let buf = BASE64_STANDARD.decode(b64)?;
+    // Since https://github.com/veraison/eat/commit/be8a46fe66a1382d482730f56a7e56727e5e3cfa
+    // cca-realm-challenge and cca-platform-challenge are now marshaled as
+    // base64url_nopad encoded strings in JSON (as opposed to base64std).
+    // Let's support both
+    let buf = general_purpose::STANDARD
+        .decode(b64)
+        .or_else(|_| general_purpose::URL_SAFE_NO_PAD.decode(b64))?;
+
     Ok(hex::encode(&buf))
 }
 
